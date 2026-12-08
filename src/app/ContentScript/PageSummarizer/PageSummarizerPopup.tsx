@@ -23,6 +23,7 @@ const cnPageSummarizerPopup = cn('PageSummarizerPopup');
 
 export interface PageSummarizerPopupProps {
 	pageContent: ExtractedPageContent;
+	extractionError?: string | null;
 	requestId: number;
 	themeMode: ThemeMode;
 	closeHandler: () => void;
@@ -38,6 +39,7 @@ const formatError = (reason: unknown): string => {
 
 export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 	pageContent,
+	extractionError = null,
 	requestId,
 	themeMode,
 	closeHandler,
@@ -138,8 +140,20 @@ export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 	}, []);
 
 	useEffect(() => {
-		runSummarize(pageContent);
-	}, [pageContent, requestId, runSummarize]);
+		if (extractionError !== null) {
+			summaryContext.current = Symbol('ctx');
+			setResult(null);
+			setError(extractionError);
+			setIsLoading(false);
+		} else {
+			runSummarize(pageContent);
+		}
+
+		return () => {
+			// Invalidate any in-flight request so unmounted state updates are skipped.
+			summaryContext.current = Symbol('ctx');
+		};
+	}, [pageContent, extractionError, requestId, runSummarize]);
 
 	const handleRetry = useCallback(() => {
 		runSummarize(pageContent);
@@ -186,18 +200,20 @@ export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 									{getMessage('summarizePage_loading')}
 								</div>
 							</div>
-						) : hasEmptyPage ? (
-							<div className={cnPageSummarizerPopup('Placeholder')}>
-								{getMessage('summarizePage_emptyPage')}
-							</div>
 						) : error !== null ? (
 							<div className={cnPageSummarizerPopup('ErrorWrap')}>
 								<div className={cnPageSummarizerPopup('Error')}>
 									{error}
 								</div>
-								<Button view="action" size="s" onPress={handleRetry}>
-									{getMessage('common_retry')}
-								</Button>
+								{!hasEmptyPage && (
+									<Button view="action" size="s" onPress={handleRetry}>
+										{getMessage('common_retry')}
+									</Button>
+								)}
+							</div>
+						) : hasEmptyPage ? (
+							<div className={cnPageSummarizerPopup('Placeholder')}>
+								{getMessage('summarizePage_emptyPage')}
 							</div>
 						) : result !== null ? (
 							<div className={cnPageSummarizerPopup('ResultText')}>

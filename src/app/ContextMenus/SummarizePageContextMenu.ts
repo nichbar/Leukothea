@@ -4,9 +4,38 @@ import { isValidBrowserTabId } from '../../lib/browser/tabs';
 import { getMessage } from '../../lib/language';
 import { summarizePage } from '../../requests/contentscript/summarizePage';
 
+import { dispatchTabRequest } from './dispatchTabRequest';
+
 export class SummarizePageContextMenu {
 	private readonly menuId = 'summarizePage';
 	private isEnabled = false;
+	private isListenerAttached = false;
+	private readonly whenReady?: () => Promise<void>;
+
+	constructor(options?: { whenReady?: () => Promise<void> }) {
+		this.whenReady = options?.whenReady;
+	}
+
+	public registerListener() {
+		if (this.isListenerAttached) return;
+
+		const contextMenus = browser.contextMenus as any;
+		if (typeof contextMenus?.onClicked?.addListener !== 'function') return;
+
+		contextMenus.onClicked.addListener(this.onClicked);
+		this.isListenerAttached = true;
+	}
+
+	public unregisterListener() {
+		if (!this.isListenerAttached) return;
+
+		const contextMenus = browser.contextMenus as any;
+		try {
+			contextMenus?.onClicked?.removeListener?.(this.onClicked);
+		} finally {
+			this.isListenerAttached = false;
+		}
+	}
 
 	public enable() {
 		if (this.isEnabled) return;
@@ -17,7 +46,7 @@ export class SummarizePageContextMenu {
 		this.isEnabled = true;
 
 		try {
-			contextMenus.onClicked?.addListener?.(this.onClicked);
+			this.registerListener();
 			contextMenus.create({
 				id: this.menuId,
 				contexts: ['page', 'frame'],
@@ -26,6 +55,7 @@ export class SummarizePageContextMenu {
 			});
 		} catch (error) {
 			this.isEnabled = false;
+			this.unregisterListener();
 			console.warn(
 				'[SummarizePageContextMenu] failed to enable context menu',
 				error,
@@ -34,12 +64,12 @@ export class SummarizePageContextMenu {
 	}
 
 	public disable() {
+		this.unregisterListener();
 		if (!this.isEnabled) return;
 		this.isEnabled = false;
 
 		const contextMenus = browser.contextMenus as any;
 		try {
-			contextMenus?.onClicked?.removeListener?.(this.onClicked);
 			contextMenus?.remove?.(this.menuId);
 		} catch (error) {
 			console.warn(
@@ -50,10 +80,15 @@ export class SummarizePageContextMenu {
 	}
 
 	private readonly onClicked = (info: Menus.OnClickData, tab: Tabs.Tab | undefined) => {
-		if (info.menuItemId !== this.menuId || !tab || !isValidBrowserTabId(tab.id))
-			return;
+		if (info.menuItemId !== this.menuId || !tab) return;
+		const tabId = tab.id;
+		if (!isValidBrowserTabId(tabId)) return;
 
-		Promise.resolve(summarizePage(tab.id)).catch((error) => {
+		dispatchTabRequest({
+			tab: { ...tab, id: tabId },
+			whenReady: this.whenReady,
+			send: () => Promise.resolve(summarizePage(tabId)),
+		}).catch((error) => {
 			console.warn('[SummarizePageContextMenu] failed to summarize page', error);
 		});
 	};

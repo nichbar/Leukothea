@@ -115,4 +115,12 @@ describe('TranslateSelectionContextMenu', () => {
 		menu.disable();
 		expect(browser.contextMenus.remove).not.toHaveBeenCalled();
 	});
+
+	it('supports early registerListener without double-binding on enable', () => {
+		const menu = new TranslateSelectionContextMenu();
+		menu.registerListener();
+		menu.enable();
+
+		expect(browser.contextMenus.onClicked.addListener).toHaveBeenCalledTimes(1);
+	});
 });

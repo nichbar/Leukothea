@@ -13,9 +13,13 @@ export class ClientConfig {
 	private readonly cleanupCallbacks: (() => void)[] = [];
 	public async getStore() {
 		if (this.store === null) {
-			// TODO: add deadline
-			// Wait load background script
-			await ping({ delay: 100 });
+			// Wait for background script with a finite deadline so content script startup cannot hang forever.
+			const isReady = await ping({ timeout: 15000, delay: 100 });
+			if (!isReady) {
+				console.warn(
+					'[ClientConfig] background ping timed out; attempting getConfig',
+				);
+			}
 
 			const state = await getConfig();
 			this.store = createStore(state);

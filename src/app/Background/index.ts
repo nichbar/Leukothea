@@ -144,7 +144,10 @@ export class Background {
 				});
 			});
 
-		// WebDAV config sync (push on write, pull on alarm/startup)
-		await this.webdavSyncManager.start();
+		// WebDAV config sync (push on write, pull on alarm/startup).
+		// Run in background so offline/slow servers never block request handlers or context menus.
+		void this.webdavSyncManager.start().catch((error) => {
+			console.warn('[Background] WebDAV sync startup failed:', error);
+		});
 	}
 }

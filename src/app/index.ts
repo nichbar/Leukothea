@@ -31,37 +31,67 @@ export class App {
 		const $onInstalledData = createStore<OnInstalledData>(null);
 		$onInstalledData.on(onInstalled, (_, onInstalledData) => onInstalledData);
 
-		// Migrate data
-		await migrateAll();
-
-		// Resolve defaults at startup so "Your language" matches the browser.
-		const config = new ConfigStorage(getDefaultConfig());
-		const observableConfig = new ObservableAsyncStorage(config);
-		const background = new Background(observableConfig);
-
-		const app = new App({
-			config: observableConfig,
-			background,
-			$onInstalledData,
+		let resolveReady!: () => void;
+		const readyPromise = new Promise<void>((resolve) => {
+			resolveReady = resolve;
 		});
-		await app.start();
+		const whenReady = () => readyPromise;
+
+		const translateSelectionContextMenu = new TranslateSelectionContextMenu({
+			whenReady,
+		});
+		const summarizePageContextMenu = new SummarizePageContextMenu({
+			whenReady,
+		});
+		// Register synchronously at top-level so MV3 service-worker wake-ups never miss contextMenus.onClicked.
+		translateSelectionContextMenu.registerListener();
+		summarizePageContextMenu.registerListener();
+
+		try {
+			// Migrate data
+			await migrateAll();
+
+			// Resolve defaults at startup so "Your language" matches the browser.
+			const config = new ConfigStorage(getDefaultConfig());
+			const observableConfig = new ObservableAsyncStorage(config);
+			const background = new Background(observableConfig);
+
+			const app = new App({
+				config: observableConfig,
+				background,
+				$onInstalledData,
+				translateSelectionContextMenu,
+				summarizePageContextMenu,
+			});
+			await app.start();
+		} finally {
+			resolveReady();
+		}
 	}
 
 	private readonly config: ObservableAsyncStorage<AppConfigType>;
 	private readonly background: Background;
 	private readonly $onInstalledData: Store<OnInstalledData>;
+	private readonly translateSelectionContextMenu: TranslateSelectionContextMenu;
+	private readonly summarizePageContextMenu: SummarizePageContextMenu;
 	constructor({
 		config,
 		background,
 		$onInstalledData,
+		translateSelectionContextMenu = new TranslateSelectionContextMenu(),
+		summarizePageContextMenu = new SummarizePageContextMenu(),
 	}: {
 		config: ObservableAsyncStorage<AppConfigType>;
 		background: Background;
 		$onInstalledData: Store<OnInstalledData>;
+		translateSelectionContextMenu?: TranslateSelectionContextMenu;
+		summarizePageContextMenu?: SummarizePageContextMenu;
 	}) {
 		this.config = config;
 		this.background = background;
 		this.$onInstalledData = $onInstalledData;
+		this.translateSelectionContextMenu = translateSelectionContextMenu;
+		this.summarizePageContextMenu = summarizePageContextMenu;
 	}
 
 	private isStarted = false;
@@ -152,25 +182,23 @@ export class App {
 			});
 
 		// Configure context menus
-		const translateSelectionContextMenu = new TranslateSelectionContextMenu();
 		$appConfig
 			.map((config) => config.selectTranslator.enabled)
 			.watch((isEnabled) => {
 				if (isEnabled) {
-					translateSelectionContextMenu.enable();
+					this.translateSelectionContextMenu.enable();
 				} else {
-					translateSelectionContextMenu.disable();
+					this.translateSelectionContextMenu.disable();
 				}
 			});
 
-		const summarizePageContextMenu = new SummarizePageContextMenu();
 		$appConfig
 			.map((config) => config.summarizePage.enabled)
 			.watch((isEnabled) => {
 				if (isEnabled) {
-					summarizePageContextMenu.enable();
+					this.summarizePageContextMenu.enable();
 				} else {
-					summarizePageContextMenu.disable();
+					this.summarizePageContextMenu.disable();
 				}
 			});
 	}
@@ -185,11 +213,13 @@ export class App {
 				tabs.forEach((tab) => {
 					if (tab.status === 'unloaded') return;
 
-					// Ignore special URLs
+					// Inject only into normal http(s) pages where content scripts can run
 					if (
 						!tab.url ||
-						tab.url.startsWith('chrome://') ||
-						tab.url.startsWith('https://chrome.google.com')
+						(!tab.url.startsWith('http://') &&
+							!tab.url.startsWith('https://')) ||
+						tab.url.startsWith('https://chrome.google.com/webstore') ||
+						tab.url.startsWith('https://chromewebstore.google.com')
 					)
 						return;
 

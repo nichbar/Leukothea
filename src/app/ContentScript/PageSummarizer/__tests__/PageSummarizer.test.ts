@@ -4,9 +4,11 @@ import { act } from 'react-dom/test-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createStore } from 'effector';
 
-import { extractPageContent } from '../extractPageContent';
+import * as extractModule from '../extractPageContent';
 import { PageSummarizerManager } from '../PageSummarizerManager';
 import { PageSummarizerPopup } from '../PageSummarizerPopup';
+
+const { extractPageContent } = extractModule;
 
 vi.mock('../../../../requests/backend/getConfig', () => ({
 	getConfig: vi.fn().mockResolvedValue({
@@ -260,6 +262,10 @@ describe('PageSummarizerPopup', () => {
 });
 
 describe('PageSummarizerManager', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
 	afterEach(() => {
 		document.body.innerHTML = '';
 	});
@@ -286,6 +292,38 @@ describe('PageSummarizerManager', () => {
 			}),
 		);
 
+		manager.stop();
+	});
+
+	it('still opens popup with error message when extractPageContent throws', async () => {
+		const $state = createStore<{ themeMode: 'auto' | 'light' | 'dark' }>({
+			themeMode: 'auto',
+		});
+		const manager = new PageSummarizerManager($state as any);
+		manager.start();
+
+		const spy = vi
+			.spyOn(extractModule, 'extractPageContent')
+			.mockImplementation(() => {
+				throw new Error('DOM extraction failed');
+			});
+		const mountSpy = vi.spyOn((manager as any).shadowRoot, 'mountComponent');
+
+		await act(async () => {
+			expect(() => manager.summarizeCurrentPage()).not.toThrow();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+
+		expect(summarizePage).not.toHaveBeenCalled();
+		expect(mountSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				props: expect.objectContaining({
+					extractionError: 'DOM extraction failed',
+				}),
+			}),
+		);
+
+		spy.mockRestore();
 		manager.stop();
 	});
 });

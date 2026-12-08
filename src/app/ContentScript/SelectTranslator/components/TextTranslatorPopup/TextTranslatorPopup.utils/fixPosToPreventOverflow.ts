@@ -6,16 +6,24 @@ import { AnchorRect } from './getSelectionAnchorRect';
  */
 export const fixPosToPreventOverflow = (rect: AnchorRect): AnchorRect => {
 	const viewportWidth = document.documentElement.clientWidth;
-	const pageHeight = document.documentElement.scrollHeight;
+	const viewportHeight = document.documentElement.clientHeight;
+	const pageWidth = Math.max(
+		document.documentElement.scrollWidth,
+		(window.scrollX || 0) + viewportWidth,
+	);
+	const pageHeight = Math.max(
+		document.documentElement.scrollHeight,
+		(window.scrollY || 0) + viewportHeight,
+	);
 
 	let { left, top } = rect;
 	const { width, height } = rect;
 
-	// Keep some of the anchor inside the horizontal viewport
+	// Keep some of the anchor inside the horizontal page bounds
 	if (left + width < 0) {
 		left = 0;
-	} else if (left > viewportWidth) {
-		left = Math.max(0, viewportWidth - Math.max(width, 1));
+	} else if (left > pageWidth) {
+		left = Math.max(0, pageWidth - Math.max(width, 1));
 	}
 
 	// Keep some of the anchor inside the page vertically

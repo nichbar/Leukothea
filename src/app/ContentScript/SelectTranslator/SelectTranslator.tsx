@@ -239,7 +239,23 @@ export class SelectTranslator {
 
 	private readonly selectionFlagUpdater = (evt: Event) => {
 		this.unhandledSelection = true;
-		this.selectionTarget = evt.target instanceof HTMLElement ? evt.target : null;
+		const root = this.shadowRoot.getRootNode();
+		if (evt.target instanceof HTMLElement && !root?.contains(evt.target)) {
+			this.selectionTarget = evt.target;
+		} else if (
+			document.activeElement instanceof HTMLInputElement ||
+			document.activeElement instanceof HTMLTextAreaElement
+		) {
+			this.selectionTarget = document.activeElement;
+		} else {
+			const anchorNode = window.getSelection()?.anchorNode ?? null;
+			const anchorEl =
+				anchorNode instanceof HTMLElement
+					? anchorNode
+					: (anchorNode?.parentElement ?? null);
+			this.selectionTarget =
+				anchorEl !== null && !root?.contains(anchorEl) ? anchorEl : null;
+		}
 
 		// On mobile, native selection handles do not fire pointerup on document;
 		// debounce selectionchange to display the floating button.
@@ -307,6 +323,10 @@ export class SelectTranslator {
 			throw new Error('Not started');
 		}
 
+		if (this.mobileSelectionDebounceTimer !== null) {
+			clearTimeout(this.mobileSelectionDebounceTimer);
+			this.mobileSelectionDebounceTimer = null;
+		}
 		this.sessionToken = null;
 		this.suppressOutsidePointerClose = false;
 
@@ -339,58 +359,62 @@ export class SelectTranslator {
 		const sessionToken = Symbol('selection-session');
 		this.sessionToken = sessionToken;
 
-		this.getSelectedText(sessionToken).then((selection) => {
-			if (this.sessionToken !== sessionToken) return;
+		this.getSelectedText(sessionToken)
+			.then(async (selection) => {
+				if (this.sessionToken !== sessionToken) return;
 
-			let text: string | null = null;
-			let selectedSelection: Selection | null = null;
+				let text: string | null = null;
+				let selectedSelection: Selection | null = null;
 
-			// TODO: #refactor move this logic to one method `getSelectedText(target?: Node)`
-			if (selection !== null) {
-				text = selection.text;
-				selectedSelection = selection.selection;
-			} else {
-				const targetElement =
-					this.selectionTarget ??
-					(document.activeElement instanceof HTMLElement
-						? document.activeElement
-						: null);
+				// TODO: #refactor move this logic to one method `getSelectedText(target?: Node)`
+				if (selection !== null) {
+					text = selection.text;
+					selectedSelection = selection.selection;
+				} else {
+					const targetElement =
+						this.selectionTarget ??
+						(document.activeElement instanceof HTMLElement
+							? document.activeElement
+							: null);
 
-				if (
-					targetElement instanceof HTMLTextAreaElement ||
-					targetElement instanceof HTMLInputElement
-				) {
-					const inputText = getSelectedTextOfInput(targetElement);
-					if (inputText.length > 0) {
-						text = inputText;
+					if (
+						targetElement instanceof HTMLTextAreaElement ||
+						targetElement instanceof HTMLInputElement
+					) {
+						const inputText = getSelectedTextOfInput(targetElement);
+						if (inputText.length > 0) {
+							text = inputText;
+						}
 					}
 				}
-			}
 
-			if (
-				text === null &&
-				fallbackText !== undefined &&
-				fallbackText.trim().length > 0
-			) {
-				text = fallbackText.trim();
-			}
+				if (
+					text === null &&
+					fallbackText !== undefined &&
+					fallbackText.trim().length > 0
+				) {
+					text = fallbackText.trim();
+				}
 
-			if (text !== null) {
-				this.showPopup(
-					text,
-					this.resolveAnchorRect({
-						selection: selectedSelection,
-						fallbackElement:
-							this.selectionTarget ??
-							(document.activeElement instanceof HTMLElement
-								? document.activeElement
-								: null),
-					}),
-					sessionToken,
-					true,
-				);
-			}
-		});
+				if (text !== null) {
+					await this.showPopup(
+						text,
+						this.resolveAnchorRect({
+							selection: selectedSelection,
+							fallbackElement:
+								this.selectionTarget ??
+								(document.activeElement instanceof HTMLElement
+									? document.activeElement
+									: null),
+						}),
+						sessionToken,
+						true,
+					);
+				}
+			})
+			.catch((error) => {
+				console.error('[SelectTranslator] translateSelectedText failed:', error);
+			});
 	};
 
 	private readonly getSelectedText = (sessionToken?: symbol) =>
@@ -425,8 +449,10 @@ export class SelectTranslator {
 					root === null ||
 					root.contains(selection.anchorNode) ||
 					root.contains(selection.focusNode)
-				)
+				) {
+					res(null);
 					return;
+				}
 
 				const selectedText = selection.toString();
 				res(selectedText.length > 0 ? { selection, text: selectedText } : null);
@@ -525,53 +551,61 @@ export class SelectTranslator {
 		const sessionToken = Symbol('selection-session');
 		this.sessionToken = sessionToken;
 
-		this.getSelectedText(sessionToken).then((selectedTextObj) => {
-			if (this.sessionToken !== sessionToken) return;
+		this.getSelectedText(sessionToken)
+			.then(async (selectedTextObj) => {
+				if (this.sessionToken !== sessionToken) return;
 
-			let text: string | null = null;
-			let selectedSelection: Selection | null = null;
+				let text: string | null = null;
+				let selectedSelection: Selection | null = null;
 
-			if (selectedTextObj !== null) {
-				// Use selected text on page
-				text = selectedTextObj.text;
-				selectedSelection = selectedTextObj.selection;
+				if (selectedTextObj !== null) {
+					// Use selected text on page
+					text = selectedTextObj.text;
+					selectedSelection = selectedTextObj.selection;
 
-				const { selection } = selectedTextObj;
+					const { selection } = selectedTextObj;
 
-				// Skip when pointerdown not on the selected text
-				if (this.options.strictSelection && selection.focusNode instanceof Text) {
-					const parent = selection.focusNode.parentElement;
-					if (parent !== null && parent !== target) return;
+					// Skip when pointerdown not on the selected text
+					if (
+						this.options.strictSelection &&
+						selection.focusNode instanceof Text
+					) {
+						const parent = selection.focusNode.parentElement;
+						if (parent !== null && parent !== target) return;
+					}
+
+					// Skip if it shown not first time
+					if (this.options.showOnceForSelection && !this.unhandledSelection)
+						return;
+				} else if (
+					this.selectionTarget !== null &&
+					(this.selectionTarget instanceof HTMLTextAreaElement ||
+						this.selectionTarget instanceof HTMLInputElement) &&
+					(target === this.selectionTarget ||
+						document.activeElement === this.selectionTarget)
+				) {
+					// Use selected text in input
+					const inputText = getSelectedTextOfInput(this.selectionTarget);
+					if (inputText.length > 0) {
+						text = inputText;
+					}
 				}
 
-				// Skip if it shown not first time
-				if (this.options.showOnceForSelection && !this.unhandledSelection) return;
-			} else if (
-				this.selectionTarget !== null &&
-				(this.selectionTarget instanceof HTMLTextAreaElement ||
-					this.selectionTarget instanceof HTMLInputElement) &&
-				(target === this.selectionTarget ||
-					document.activeElement === this.selectionTarget)
-			) {
-				// Use selected text in input
-				const inputText = getSelectedTextOfInput(this.selectionTarget);
-				if (inputText.length > 0) {
-					text = inputText;
+				if (text !== null) {
+					await this.showPopup(
+						text,
+						this.resolveAnchorRect({
+							selection: selectedSelection,
+							fallbackElement: this.selectionTarget,
+							pointer: { x: pageX, y: pageY },
+						}),
+						sessionToken,
+					);
 				}
-			}
-
-			if (text !== null) {
-				this.showPopup(
-					text,
-					this.resolveAnchorRect({
-						selection: selectedSelection,
-						fallbackElement: this.selectionTarget,
-						pointer: { x: pageX, y: pageY },
-					}),
-					sessionToken,
-				);
-			}
-		});
+			})
+			.catch((error) => {
+				console.error('[SelectTranslator] pointerUp failed:', error);
+			});
 	};
 
 	/**

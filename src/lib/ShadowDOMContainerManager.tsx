@@ -34,13 +34,22 @@ export class ShadowDOMContainerManager {
 		}
 	}
 
+	private getHostMountTarget(): HTMLElement | null {
+		return document.body ?? document.documentElement ?? null;
+	}
+
 	public createRootNode() {
 		// Skip
 		if (this.root !== null) return this.root;
 
+		const mountTarget = this.getHostMountTarget();
+		if (mountTarget === null) {
+			throw new Error('Cannot mount shadow root: document has no mount target');
+		}
+
 		// Create and insert root node
 		this.root = document.createElement('div');
-		document.body.appendChild(this.root);
+		mountTarget.appendChild(this.root);
 
 		// Reset all styles
 		for (const style of Object.entries(rootContainerStyles)) {
@@ -81,8 +90,9 @@ export class ShadowDOMContainerManager {
 		if (this.root === null) return;
 
 		// #123 attach root node again on the page, for cases when whole DOM been replaced
-		if (!document.body.contains(this.root)) {
-			document.body.appendChild(this.root);
+		const mountTarget = this.getHostMountTarget();
+		if (mountTarget !== null && !mountTarget.contains(this.root)) {
+			mountTarget.appendChild(this.root);
 		}
 
 		// Hide host until CSS is ready so unstyled popup content does not flash top-left.
