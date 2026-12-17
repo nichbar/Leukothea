@@ -1,4 +1,4 @@
-export const MAX_PAGE_SUMMARY_CHARS = 24000;
+export const MAX_PAGE_SUMMARY_CHARS = 72000;
 
 const MIN_MAIN_CONTENT_LENGTH = 200;
 
