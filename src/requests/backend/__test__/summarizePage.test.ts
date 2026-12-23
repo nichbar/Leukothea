@@ -113,12 +113,16 @@ describe('summarizePage backend request', () => {
 			role: 'system',
 			content: buildSummarizePageSystemPrompt('ja'),
 		});
+		expect(body.messages[0].content).toContain(
+			'You MUST write the entire response in Japanese (ja), including all headings and bullet points.',
+		);
+		expect(body.messages[0].content).toMatch(/entire response in Japanese \(ja\)\.$/);
 		expect(body.messages[1].role).toBe('user');
 		expect(body.messages[1].content).toContain('Title: Example Article');
 		expect(body.messages[1].content).toContain('URL: https://example.com/article');
 		expect(body.messages[1].content).toContain('truncated');
 		expect(body.messages[1].content).toContain(
-			'<page_content>\nArticle body content here.\n</page_content>',
+			'<page_content>\nArticle body content here.\n</page_content>\n\nWrite the entire summary in Japanese (ja), including all headings.',
 		);
 	});
 
@@ -148,6 +152,10 @@ describe('summarizePage backend request', () => {
 			'Give 3 bullet points in Chinese (zh).',
 		);
 
+		expect(bodyCustom.messages[1].content).toContain(
+			'Write the entire summary in Chinese (zh), including all headings.',
+		);
+
 		// Blank custom prompt should fall back to DEFAULT_SUMMARIZE_PAGE_PROMPT
 		cleanup?.();
 		cleanup = null;
@@ -167,6 +175,22 @@ describe('summarizePage backend request', () => {
 		expect(bodyDefault.messages[0].content).toBe(
 			DEFAULT_SUMMARIZE_PAGE_PROMPT.replaceAll('{language}', 'Chinese (zh)'),
 		);
+		expect(bodyDefault.messages[1].content).toBe(bodyCustom.messages[1].content);
+	});
+
+	it('does not override a custom prompt without a language placeholder', async () => {
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({ choices: [{ message: { content: 'Résumé.' } }] }),
+		});
+		globalThis.fetch = mockFetch;
+		const prompt = 'Always summarize in French.';
+		setupFactory({}, { summarizePage: { enabled: true, prompt } });
+
+		await summarizePage({ text: 'Hello world', language: 'de' });
+		const { messages } = JSON.parse(mockFetch.mock.calls[0][1].body);
+		expect(messages[0].content).toBe(prompt);
+		expect(messages[1].content).toBe('<page_content>\nHello world\n</page_content>');
 	});
 
 	it('uses payload language over appConfig language and supports source language sentinel', async () => {
@@ -196,6 +220,10 @@ describe('summarizePage backend request', () => {
 				'{language}',
 				'the same language as the source page content',
 			),
+		);
+
+		expect(bodySource.messages[1].content).toContain(
+			'Write the entire summary in the same language as the source page content, including all headings.',
 		);
 
 		// Blank payload language falls back to appConfig language

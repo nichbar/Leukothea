@@ -8,6 +8,7 @@ import {
 	buildSummarizePageSystemPrompt,
 	DEFAULT_SUMMARIZE_PAGE_PROMPT,
 	formatTargetLanguage,
+	resolveLanguageLabel,
 	SUMMARIZE_PAGE_SOURCE_LANGUAGE,
 } from '../../lib/translators/llm/summarizePagePrompt';
 import { type } from '../../lib/types';
@@ -41,6 +42,7 @@ export const buildSummarizePageUserMessage = ({
 	title,
 	url,
 	truncated,
+	language,
 }: SummarizePagePayload): string => {
 	const parts: string[] = [];
 	const trimmedTitle = title?.trim().slice(0, MAX_META_LENGTH);
@@ -57,6 +59,11 @@ export const buildSummarizePageUserMessage = ({
 	}
 
 	parts.push(`<page_content>\n${text.trim()}\n</page_content>`);
+	if (language) {
+		parts.push(
+			`\nWrite the entire summary in ${resolveLanguageLabel(language)}, including all headings.`,
+		);
+	}
 	return parts.join('\n');
 };
 
@@ -102,7 +109,10 @@ export const [summarizePageFactory, summarizePageRequest] = buildBackendRequest<
 					? language.trim().slice(0, MAX_LANGUAGE_LENGTH)
 					: '';
 			const targetLanguage = requestedLanguage || appConfig?.language || 'en';
-			const customPrompt = appConfig?.summarizePage?.prompt;
+			const customPrompt = appConfig?.summarizePage?.prompt?.trim();
+			// A custom prompt without the placeholder controls its own output language.
+			const useLanguageReminder =
+				!customPrompt || customPrompt.includes('{language}');
 
 			const response = await fetch(apiUrl, {
 				method: 'POST',
@@ -127,6 +137,9 @@ export const [summarizePageFactory, summarizePageRequest] = buildBackendRequest<
 								title,
 								url,
 								truncated,
+								language: useLanguageReminder
+									? targetLanguage
+									: undefined,
 							}),
 						},
 					],
