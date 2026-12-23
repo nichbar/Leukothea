@@ -65,6 +65,13 @@
 	text-overflow: ellipsis;
 }
 
+.PageSummarizerPopup-Language {
+	font-size: 11px;
+	color: var(--color-typo-secondary, rgb(0 0 0 / 52%));
+	white-space: nowrap;
+	flex: 0 0 auto;
+}
+
 .PageSummarizerPopup-Result {
 	min-height: 120px;
 	max-height: 52vh;

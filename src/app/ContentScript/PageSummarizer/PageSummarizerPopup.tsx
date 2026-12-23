@@ -6,10 +6,11 @@ import { cn } from '@bem-react/classname';
 
 import { Button } from '../../../components/primitives/Button/Button.bundle/desktop';
 import { Loader } from '../../../components/primitives/Loader/Loader';
-import { getMessage } from '../../../lib/language';
+import { getLanguageNameByCode, getMessage } from '../../../lib/language';
 import { SimpleMarkdown } from '../../../lib/simpleMarkdown/SimpleMarkdown';
 import { getThemeByMode, ThemeMode } from '../../../lib/theme/themeMode';
 import { getTranslatorProviderName } from '../../../lib/translators/getTranslatorProviderName';
+import { SUMMARIZE_PAGE_SOURCE_LANGUAGE } from '../../../lib/translators/llm/summarizePagePrompt';
 import { getConfig } from '../../../requests/backend/getConfig';
 import { summarizePage } from '../../../requests/backend/summarizePage';
 import { getAvailableTranslators } from '../../../requests/backend/translators/getAvailableTranslators';
@@ -20,6 +21,14 @@ import './PageSummarizerPopup.css';
 
 const cnTheme = cn('Theme');
 const cnPageSummarizerPopup = cn('PageSummarizerPopup');
+
+/**
+ * Summary language can be either the user language (from settings) or the
+ * language of the summarized page.
+ */
+type SummaryLanguageMode = 'user' | 'source';
+
+const FALLBACK_LANGUAGE = 'en';
 
 export interface PageSummarizerPopupProps {
 	pageContent: ExtractedPageContent;
@@ -37,6 +46,9 @@ const formatError = (reason: unknown): string => {
 	return getMessage('message_unknownError');
 };
 
+const getPayloadLanguage = (mode: SummaryLanguageMode) =>
+	mode === 'source' ? SUMMARIZE_PAGE_SOURCE_LANGUAGE : null;
+
 export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 	pageContent,
 	extractionError = null,
@@ -50,6 +62,8 @@ export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 	const [error, setError] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(false);
 	const [providerName, setProviderName] = useState<string | null>(null);
+	const [userLanguage, setUserLanguage] = useState<string | null>(null);
+	const [languageMode, setLanguageMode] = useState<SummaryLanguageMode>('user');
 
 	const summaryContext = useRef(Symbol('ctx'));
 	const isOverlayMouseDownRef = useRef(false);
@@ -79,65 +93,64 @@ export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 			.then(([config, translators]) => {
 				if (cancelled) return;
 				setProviderName(getTranslatorProviderName(config, translators));
+				setUserLanguage(
+					(config?.language ?? FALLBACK_LANGUAGE).trim().toLowerCase() ||
+						FALLBACK_LANGUAGE,
+				);
 			})
 			.catch(() => {
-				// ignore
+				// Keep the language switch usable even when config could not be loaded
+				if (cancelled) return;
+				setUserLanguage((current) => current ?? FALLBACK_LANGUAGE);
 			});
 		return () => {
 			cancelled = true;
 		};
 	}, []);
 
-	useEffect(() => {
-		const onKey = (evt: KeyboardEvent) => {
-			if (evt.key === 'Escape') {
-				evt.stopPropagation();
-				closeHandler();
-			}
-		};
-		document.addEventListener('keydown', onKey);
-		return () => document.removeEventListener('keydown', onKey);
-	}, [closeHandler]);
-
-	const runSummarize = useCallback((content: ExtractedPageContent) => {
-		const trimmed = content.text.trim();
-		if (trimmed.length === 0) {
-			summaryContext.current = Symbol('ctx');
-			setResult(null);
-			setError(null);
-			setIsLoading(false);
-			return;
-		}
-
-		const ctx = (summaryContext.current = Symbol('ctx'));
-		setIsLoading(true);
-		setError(null);
-		setResult(null);
-
-		summarizePage({
-			text: trimmed,
-			title: content.title,
-			url: content.url,
-			truncated: content.truncated,
-		})
-			.then((res) => {
-				if (ctx !== summaryContext.current) return;
-				if (typeof res !== 'string' || res.trim().length === 0) {
-					throw new Error(getMessage('message_unknownError'));
-				}
-				setResult(res);
-				setError(null);
-			})
-			.catch((reason) => {
-				if (ctx !== summaryContext.current) return;
+	const runSummarize = useCallback(
+		(content: ExtractedPageContent, language?: string | null) => {
+			const trimmed = content.text.trim();
+			if (trimmed.length === 0) {
+				summaryContext.current = Symbol('ctx');
 				setResult(null);
-				setError(formatError(reason));
-			})
-			.finally(() => {
-				if (ctx !== summaryContext.current) return;
+				setError(null);
 				setIsLoading(false);
-			});
-	}, []);
+				return;
+			}
+
+			const ctx = (summaryContext.current = Symbol('ctx'));
+			setIsLoading(true);
+			setError(null);
+			setResult(null);
+
+			summarizePage({
+				text: trimmed,
+				title: content.title,
+				url: content.url,
+				truncated: content.truncated,
+				...(language ? { language } : {}),
+			})
+				.then((res) => {
+					if (ctx !== summaryContext.current) return;
+					if (typeof res !== 'string' || res.trim().length === 0) {
+						throw new Error(getMessage('message_unknownError'));
+					}
+					setResult(res);
+					setError(null);
+				})
+				.catch((reason) => {
+					if (ctx !== summaryContext.current) return;
+					setResult(null);
+					setError(formatError(reason));
+				})
+				.finally(() => {
+					if (ctx !== summaryContext.current) return;
+					setIsLoading(false);
+				});
+		},
+		[],
+	);
 
 	useEffect(() => {
 		if (extractionError !== null) {
@@ -156,10 +169,58 @@ export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 	}, [pageContent, extractionError, requestId, runSummarize]);
 
 	const handleRetry = useCallback(() => {
-		runSummarize(pageContent);
-	}, [pageContent, runSummarize]);
+		runSummarize(pageContent, getPayloadLanguage(languageMode));
+	}, [languageMode, pageContent, runSummarize]);
+
+	const handleLanguageToggle = useCallback(() => {
+		const nextMode: SummaryLanguageMode =
+			languageMode === 'source' ? 'user' : 'source';
+		setLanguageMode(nextMode);
+		runSummarize(pageContent, getPayloadLanguage(nextMode));
+	}, [languageMode, pageContent, runSummarize]);
 
 	const hasEmptyPage = pageContent.text.trim().length === 0;
+	const isLanguageLocked = hasEmptyPage || extractionError !== null;
+
+	useEffect(() => {
+		const onKey = (evt: KeyboardEvent) => {
+			if (evt.key === 'Escape') {
+				evt.stopPropagation();
+				closeHandler();
+				return;
+			}
+
+			const isToggleKey = evt.key === 'r' || evt.key === 'R';
+			if (
+				!isToggleKey ||
+				evt.ctrlKey ||
+				evt.metaKey ||
+				evt.altKey ||
+				isLanguageLocked
+			) {
+				return;
+			}
+
+			// Do not hijack typing in page form controls
+			const target = evt.target as HTMLElement | null;
+			if (
+				target &&
+				(target.isContentEditable ||
+					['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+			) {
+				return;
+			}
+
+			handleLanguageToggle();
+		};
+		document.addEventListener('keydown', onKey);
+		return () => document.removeEventListener('keydown', onKey);
+	}, [closeHandler, handleLanguageToggle, isLanguageLocked]);
+
+	const languageTargetLabel =
+		languageMode === 'source'
+			? getMessage('summarizePage_languageSource')
+			: getLanguageNameByCode(userLanguage ?? FALLBACK_LANGUAGE);
 
 	return (
 		<div className={cnPageSummarizerPopup({}, [cnTheme(theme)])} style={{ zIndex }}>
@@ -190,6 +251,15 @@ export const PageSummarizerPopup: FC<PageSummarizerPopupProps> = ({
 								</span>
 							)}
 						</div>
+						{userLanguage !== null && (
+							<span
+								className={cnPageSummarizerPopup('Language')}
+								title={getMessage('summarizePage_languageToggleHint')}
+							>
+								{getMessage('summarizePage_language')}:{' '}
+								{languageTargetLabel}
+							</span>
+						)}
 					</div>
 
 					<div className={cnPageSummarizerPopup('Result')}>

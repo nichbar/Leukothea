@@ -925,6 +925,15 @@
 	"summarizePage_title": {
 		"message": "Page summary"
 	},
+	"summarizePage_language": {
+		"message": "Summary language"
+	},
+	"summarizePage_languageSource": {
+		"message": "Same as page"
+	},
+	"summarizePage_languageToggleHint": {
+		"message": "Press R to switch between Your language and the page language"
+	},
 	"summarizePage_loading": {
 		"message": "Summarizing page…"
 	},
@@ -935,7 +944,7 @@
 		"message": "Long page was truncated"
 	},
 	"summarizePage_footerHint": {
-		"message": "Esc or click outside to close"
+		"message": "Esc or click outside to close · R switches summary language"
 	},
 	"summarizePage_poweredBy": {
 		"message": "Summarized by $1",

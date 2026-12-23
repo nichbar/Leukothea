@@ -145,6 +145,78 @@ describe('PageSummarizerPopup', () => {
 		expect(container.textContent).toContain('First point');
 	});
 
+	it('switches between Your language and the page language with the R key', async () => {
+		vi.mocked(summarizePage)
+			.mockResolvedValueOnce('First summary.')
+			.mockResolvedValueOnce('Second summary.')
+			.mockResolvedValueOnce('Third summary.');
+
+		await act(async () => {
+			render(
+				React.createElement(PageSummarizerPopup, {
+					pageContent: {
+						title: 'Language Page',
+						url: 'https://example.com',
+						text: 'Some article text to summarize.',
+						truncated: false,
+						originalLength: 31,
+					},
+					requestId: 1,
+					themeMode: 'auto',
+					closeHandler: () => undefined,
+				}),
+				container,
+			);
+			await flushPromises();
+		});
+
+		// The first request relies on the configured user language
+		expect(summarizePage).toHaveBeenCalledWith({
+			text: 'Some article text to summarize.',
+			title: 'Language Page',
+			url: 'https://example.com',
+			truncated: false,
+		});
+		expect(container.textContent).toContain('First summary.');
+		expect(container.querySelector('.PageSummarizerPopup-Language')).not.toBeNull();
+		// No clickable language control is rendered
+		expect(container.querySelector('.PageSummarizerPopup-LanguageToggle')).toBeNull();
+
+		const pressR = async () => {
+			await act(async () => {
+				document.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'r', bubbles: true }),
+				);
+				await flushPromises();
+			});
+		};
+
+		await pressR();
+
+		expect(summarizePage).toHaveBeenLastCalledWith(
+			expect.objectContaining({ language: 'source' }),
+		);
+		expect(container.textContent).toContain('Second summary.');
+
+		await pressR();
+
+		// Switching back to the user language lets the backend resolve it from config
+		expect(summarizePage.mock.calls[2][0]).not.toHaveProperty('language');
+		expect(container.textContent).toContain('Third summary.');
+
+		// Typing `r` in a page form control must not trigger a re-summary
+		const input = document.createElement('input');
+		document.body.appendChild(input);
+		await act(async () => {
+			input.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'r', bubbles: true }),
+			);
+			await flushPromises();
+		});
+		expect(summarizePage).toHaveBeenCalledTimes(3);
+		input.remove();
+	});
+
 	it('shows empty page message and skips LLM call when extracted text is empty', async () => {
 		await act(async () => {
 			render(

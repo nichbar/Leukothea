@@ -8,6 +8,7 @@ import {
 import {
 	buildSummarizePageSystemPrompt,
 	DEFAULT_SUMMARIZE_PAGE_PROMPT,
+	SUMMARIZE_PAGE_SOURCE_LANGUAGE,
 	summarizePage,
 	summarizePageFactory,
 } from '../summarizePage';
@@ -165,6 +166,52 @@ describe('summarizePage backend request', () => {
 		const bodyDefault = JSON.parse(mockFetch.mock.calls[1][1].body);
 		expect(bodyDefault.messages[0].content).toBe(
 			DEFAULT_SUMMARIZE_PAGE_PROMPT.replaceAll('{language}', 'Chinese (zh)'),
+		);
+	});
+
+	it('uses payload language over appConfig language and supports source language sentinel', async () => {
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: true,
+			json: vi.fn().mockResolvedValue({
+				choices: [{ message: { content: 'Summary.' } }],
+			}),
+		});
+		globalThis.fetch = mockFetch;
+
+		setupFactory({}, { language: 'de' });
+
+		await summarizePage({ text: 'Hello world', language: 'fr' });
+		const bodyExplicit = JSON.parse(mockFetch.mock.calls[0][1].body);
+		expect(bodyExplicit.messages[0].content).toBe(
+			DEFAULT_SUMMARIZE_PAGE_PROMPT.replaceAll('{language}', 'French (fr)'),
+		);
+
+		await summarizePage({
+			text: 'Hello world',
+			language: SUMMARIZE_PAGE_SOURCE_LANGUAGE,
+		});
+		const bodySource = JSON.parse(mockFetch.mock.calls[1][1].body);
+		expect(bodySource.messages[0].content).toBe(
+			DEFAULT_SUMMARIZE_PAGE_PROMPT.replaceAll(
+				'{language}',
+				'the same language as the source page content',
+			),
+		);
+
+		// Blank payload language falls back to appConfig language
+		await summarizePage({ text: 'Hello world', language: '   ' });
+		const bodyBlank = JSON.parse(mockFetch.mock.calls[2][1].body);
+		expect(bodyBlank.messages[0].content).toBe(
+			DEFAULT_SUMMARIZE_PAGE_PROMPT.replaceAll('{language}', 'German (de)'),
+		);
+	});
+
+	it('buildSummarizePageSystemPrompt keeps the page language for the source sentinel', () => {
+		expect(buildSummarizePageSystemPrompt(SUMMARIZE_PAGE_SOURCE_LANGUAGE)).toBe(
+			DEFAULT_SUMMARIZE_PAGE_PROMPT.replaceAll(
+				'{language}',
+				'the same language as the source page content',
+			),
 		);
 	});
 

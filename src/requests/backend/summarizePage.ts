@@ -8,6 +8,7 @@ import {
 	buildSummarizePageSystemPrompt,
 	DEFAULT_SUMMARIZE_PAGE_PROMPT,
 	formatTargetLanguage,
+	SUMMARIZE_PAGE_SOURCE_LANGUAGE,
 } from '../../lib/translators/llm/summarizePagePrompt';
 import { type } from '../../lib/types';
 
@@ -17,6 +18,7 @@ export {
 	buildSummarizePageSystemPrompt,
 	DEFAULT_SUMMARIZE_PAGE_PROMPT,
 	formatTargetLanguage,
+	SUMMARIZE_PAGE_SOURCE_LANGUAGE,
 };
 
 export type SummarizePagePayload = {
@@ -24,9 +26,15 @@ export type SummarizePagePayload = {
 	title?: string;
 	url?: string;
 	truncated?: boolean;
+	/**
+	 * Language code for the summary, or `SUMMARIZE_PAGE_SOURCE_LANGUAGE` to keep
+	 * the language of the page. Falls back to appConfig.language when omitted.
+	 */
+	language?: string;
 };
 
 const MAX_META_LENGTH = 500;
+const MAX_LANGUAGE_LENGTH = 64;
 
 export const buildSummarizePageUserMessage = ({
 	text,
@@ -64,13 +72,14 @@ export const [summarizePageFactory, summarizePageRequest] = buildBackendRequest<
 			title: type.string,
 			url: type.string,
 			truncated: type.boolean,
+			language: type.string,
 		}),
 	]),
 	responseValidator: type.string,
 
 	factoryHandler:
 		({ config }) =>
-		async ({ text, title, url, truncated }) => {
+		async ({ text, title, url, truncated, language }) => {
 			const trimmedText = text.trim();
 			if (!trimmedText) {
 				return '';
@@ -88,7 +97,11 @@ export const [summarizePageFactory, summarizePageRequest] = buildBackendRequest<
 			const rawApiUrl = llmConfig?.apiUrl || DEFAULT_LLM_API_URL;
 			const apiUrl = deriveChatCompletionsUrl(rawApiUrl);
 			const model = llmConfig?.model || DEFAULT_LLM_MODEL;
-			const targetLanguage = appConfig?.language || 'en';
+			const requestedLanguage =
+				typeof language === 'string'
+					? language.trim().slice(0, MAX_LANGUAGE_LENGTH)
+					: '';
+			const targetLanguage = requestedLanguage || appConfig?.language || 'en';
 			const customPrompt = appConfig?.summarizePage?.prompt;
 
 			const response = await fetch(apiUrl, {
